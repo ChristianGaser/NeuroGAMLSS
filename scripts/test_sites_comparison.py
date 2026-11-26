@@ -48,6 +48,11 @@ IQM_COLS, IQM_NAMES = [0, 1, 2, 4], ['ICR', 'NCR', 'res_ECR', 'contrastr']
 LOG2PI = np.log(2 * np.pi)
 
 
+def quoted(label):
+    """A label as one field of a CSV file: the names of the strategies contain commas."""
+    return '"' + label.replace('"', '""') + '"'
+
+
 def load(args):
     d = lambda name: os.path.join(os.path.expanduser(args.data), f's6rp1_8mm_{name}_CAT12.9.mat')
     model = args.model or args.out + '_models.npz'
@@ -154,7 +159,7 @@ def zmaps(Z, td, code, extra, out, seeds=5, k=5):
         for nm, v in rows.items():
             a = np.mean(v, axis=0)
             print(f"  {nm:42s} {a[0]:+7.1f}  {a[1]:5.2f}%  {a[2]:.3f}")
-            f.write(f'{nm},{a[0]:.2f},{a[1]:.3f},{a[2]:.4f}\n')
+            f.write(f'{quoted(nm)},{a[0]:.2f},{a[1]:.3f},{a[2]:.4f}\n')
 
 
 def describe(Z, td, code, bag, iqm):
@@ -187,8 +192,8 @@ def controls(Z, td, code, out, draws=30):
     print("\nk controls per scanner (30 draws; the others held out): log density relative to "
           "one site (1/1000 nat), share beyond +-2.58, for " + '; '.join(names))
     with open(out + '_controls.csv', 'w') as f:
-        f.write('k,' + ','.join(f'{nm} {m}' for nm in names for m in ('dlogdensity', 'beyond258'))
-                + '\n')
+        f.write('k,' + ','.join(quoted(f'{nm} {m}') for nm in names
+                                for m in ('dlogdensity', 'beyond258')) + '\n')
         for kk in (3, 5, 8, 12):
             acc = {nm: [] for nm in names}
             for _ in range(draws):
@@ -246,7 +251,7 @@ def brainage(sets, test, td, out, draws=30):
         print(f"  {kk:2d}: {a[0]:.2f} / {a[1]:.2f} / {a[2]:.2f}")
     with open(out + '_brainage.csv', 'w') as f:
         f.write('correction,mae_one_site,mae_scanners,mae_scanners_shrunk\n')
-        f.writelines(','.join([r[0]] + [f'{v:.3f}' for v in r[1:]]
+        f.writelines(','.join([quoted(r[0])] + [f'{v:.3f}' for v in r[1:]]
                               + [''] * (3 - len(r[1:]))) + '\n' for r in rows)
     return bag
 

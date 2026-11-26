@@ -39,8 +39,9 @@ on 18 to 88 years:
 
 Every run evaluates three sets of subjects:
 
-  test       an independent sample with uniform ages, the same for all training age
-             distributions, so that differences come from the training sample only
+  test       an independent sample with uniform ages, drawn anew for every training
+             sample, so that differences between training age distributions also
+             carry the noise of their test samples (--n-test)
   oof        the training subjects out of fold (10-fold cross-validation; PCA, models
              and residual correlation from the other folds, the df chosen once on all)
   insample   the training subjects with the models fitted to them
@@ -83,8 +84,9 @@ Sources of the bias (--sources)
 ------------------------------
 The estimate of a new subject can be biased by the principal component analysis and
 by the normative models, which are both estimated from the training sample.  With
---sources, every training sample is evaluated on the test sample in five variants
-that replace one estimate at a time, with the df of the pipeline in all of them:
+--sources, every training sample is evaluated on the test sample in six variants
+that replace one estimate at a time, with the df of the pipeline in all but the
+last of them:
 
   pipeline    axes of the training sample; models (normative models and residual
               correlation) of its own scores, which took part in the PCA

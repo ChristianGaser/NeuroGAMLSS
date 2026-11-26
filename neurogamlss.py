@@ -30,17 +30,17 @@ voxels/vertices: by the held-out likelihood for the z-maps and by the error of t
 brain age for NormBrainAGE.  The choice is stored with the models and in the output
 files.
 The shape parameters are constant per voxel/vertex or, with --shape-df, splines of
-age where BIC prefers them.  The normal model is fitted by
-the RS algorithm of GAMLSS (ported from ComBatLS); shash and gg start from it and
-are refined by damped Newton steps with exact (shash) or numerical (gg)
-derivatives and step halving, in chunks of voxels/vertices that run in parallel
-threads (--jobs).  Test subjects get z-maps (normal scores) at chronological age,
-adapted to a new site with its control subjects (--adjust).  Test data from several
-sites ('+'-joined test files or --test-site) are adapted per site, with the offsets
-of the sites shrunk toward the mean of all controls and a common scale.  Effects of
-nuisance variables such as image quality measures can be estimated in these
-controls and removed from the test data first (--test-nuisance).  --diagnostics
-writes Q statistics and worm plots by age group of the training fit.
+age where BIC prefers them.  The normal model is fitted by the RS algorithm of
+GAMLSS (ported from ComBatLS); shash and gg start from it and are refined by Newton
+steps with exact (shash) or numerical (gg) derivatives, which are shortened until
+the penalized likelihood increases, in chunks of voxels/vertices that run in
+parallel threads (--jobs).  Test subjects get z-maps (normal scores) at
+chronological age, adapted to a new site with its control subjects (--adjust).
+Test data from several sites ('+'-joined test files or --test-site) are adapted per
+site, with the offsets of the sites shrunk toward the mean of all controls and a
+common scale.  Effects of nuisance variables such as image quality measures can be
+estimated in these controls and removed from the test data first (--test-nuisance).
+--diagnostics writes Q statistics and worm plots by age group of the training fit.
 
 NormBrainAGE
 ------------
@@ -493,6 +493,13 @@ def parse_mask_threshold(spec):
     return text
 
 
+def _varies(Y):
+    """True for the columns of Y (n, p) whose values are not all equal (False with NaN).
+    Their SD does not tell: that of a constant column such as 0.3 is its rounding
+    error, not 0."""
+    return np.max(Y, axis=0) > np.min(Y, axis=0)
+
+
 def feature_mask(d, spec=None):
     """Voxels/vertices of the training data d that are modelled, and a record.
 
@@ -509,10 +516,9 @@ def feature_mask(d, spec=None):
     p = d.Y.shape[1]
     finite = np.all(np.isfinite(d.Y), axis=0)
     Yf = d.Y if finite.all() else d.Y[:, finite]
-    mean, sd = np.full(p, np.nan), np.zeros(p)
+    mean, ok = np.full(p, np.nan), np.zeros(p, dtype=bool)
     mean[finite] = np.mean(Yf, axis=0, dtype=np.float64)
-    sd[finite] = np.std(Yf, axis=0)
-    ok = finite & (sd > 0)
+    ok[finite] = _varies(Yf)
     relative = spec.endswith('%')
     value = float(spec[:-1]) / 100 if relative else float(spec)
     median = float(np.median(mean[ok])) if relative and ok.any() else None
@@ -580,7 +586,7 @@ def lobe_atlas(d: Data, atlas_dir=ATLAS_DIR):
 # ---------------------------------------------------------------------------
 
 class NaturalSpline:
-    """Natural cubic spline basis (of age or a covariate) without intercept (The Elements of 
+    """Natural cubic spline basis (of age or a covariate) without intercept (The Elements of
     Statistical Learning eq. 5.4-5.5).
 
     Boundary knots at the quantiles SPLINE_BOUNDARY (5% and 95%) of the training
@@ -1386,10 +1392,11 @@ def fit_distribution(Y, designs, terms, init, shape_blocks=(), prior_sd=1.0, bou
     penalties    : quadratic penalties (block, cols, S) of the coefficients cols of a
                    block (penalized splines, random effects), whose smoothing parameters
                    are estimated per column by the extended Fellner-Schall update with
-                   the Newton Hessian (_efs_update) before every Newton step, starting
-                   from sp (n_pen, p) or from the information of the data; a column
-                   has converged when also the effective df of the penalized terms
-                   change by less than EDF_TOL
+                   the Newton Hessian (_efs_update), starting from sp (n_pen, p) or
+                   from the information of the data.  They are updated when the Newton
+                   steps have converged for the current values (updates between the
+                   steps oscillated); a column has converged when the effective df of
+                   the penalized terms then change by less than EDF_TOL
     sites        : dict(code=site column of every observation (-1: none), cols={block:
                    its site columns}), one-hot site columns of some blocks (one column
                    per site in each); the Hessian is then assembled by sums per site and
@@ -1746,10 +1753,7 @@ class NormativeModel:
         and, if given, in mask (n_features,) (e.g. feature_mask)."""
         site = self._setup(age, male, site, C)
 
-        finite = np.all(np.isfinite(Y), axis=0)
-        sd = np.zeros(Y.shape[1])
-        sd[finite] = np.std(Y[:, finite], axis=0)
-        ok = finite & (sd > 0)
+        ok = np.all(np.isfinite(Y), axis=0) & _varies(Y)
         if mask is not None:
             ok &= np.asarray(mask, dtype=bool)
         if self.family == 'gg':
@@ -2217,12 +2221,12 @@ def fit_warp(x, mu, sd, eps, delta, n_iter=20, prior=9.0, tol=1e-6):
         h_ee = np.sum(-c2s - r * w + sech2, axis=0) - 1 / prior
         h_ed = np.sum(ua * c2s + r * w * ua - ua * sech2, axis=0)
         h_dd = np.sum(ua ** 2 * (-c2s - r * w + sech2), axis=0) - n / de ** 2
-        
+
         # derivatives with respect to (eps, eta = log delta)
         g_h = de * g_d - eta[active] / prior
         h_eh = de * h_ed
         h_hh = de ** 2 * h_dd + de * g_d - 1 / prior
-        
+
         # make the Hessian negative definite (Levenberg damping), then Newton step
         lam_max = 0.5 * (h_ee + h_hh) + np.sqrt(0.25 * (h_ee - h_hh) ** 2 + h_eh ** 2)
         damp = np.maximum(0, lam_max + 1e-6 * n)
@@ -2289,7 +2293,7 @@ class Warp:
         finite = np.all(np.isfinite(Y), axis=0)
         sd = np.zeros(Y.shape[1])
         sd[finite] = np.std(Y[:, finite], axis=0)
-        ok = finite & (sd > 0)
+        ok = finite & (sd > 0) & _varies(Y)
         if mask is not None:
             ok &= np.asarray(mask, dtype=bool)
         self.valid = np.flatnonzero(ok)
@@ -2349,8 +2353,8 @@ class Warp:
             ll_end += ll.sum()
         self.loglik = (ll_start, ll_end)
         if verbose:
-            print(f"    warp: {self.valid.size} features, log-likelihood {ll_start:.6g} -> {ll_end:.6g}, "
-                  f"up to {rounds} rounds ({time.time() - t0:.0f}s)")
+            print(f"    warp: {self.valid.size} features, log-likelihood {ll_start:.6g} -> "
+                  f"{ll_end:.6g}, up to {rounds} rounds ({time.time() - t0:.0f}s)")
         return self
 
     def _standardize(self, Y, cols):
@@ -2690,7 +2694,7 @@ class NDMBrainAge:
     def _fit_pca_part(self, d, name, cols):
         X = d.Y[:, cols]
         sd = np.std(X, axis=0, dtype=np.float64)
-        keep = np.all(np.isfinite(X), axis=0) & (sd > 0)
+        keep = np.all(np.isfinite(X), axis=0) & (sd > 0) & _varies(X)
         cols, X, sd = cols[keep], X[:, keep], sd[keep]
         n_comp = min(self.pca, cols.size - 1)
         if self.standardize:             # PCA of the standardized voxels/vertices,
@@ -3138,18 +3142,20 @@ class VoxelModel:
         model, names) removes the effects of nuisance variables such as image quality
         measures on the z-scores, estimated in the controls nuisance['ctrl'] as in
         remove_nuisance (nuisance_design, within the sites; model 'pspline', the
-        default, or 'linear'), before the adaptation.
-        Returns Z (n,
-        n_features) as float32, with NaN for features without a model and for
-        subjects without a valid age, the convergence of the fit per feature (1, 0
-        or NaN without a model) and, with parcellation, the lobe-wise mean z (n,
-        n_regions), the region labels and their names; with nuisance also the
+        default, or 'linear'), before the adaptation.  Unlike remove_nuisance for the
+        brain age, which corrects the data, this regression is that of the controls'
+        z-scores.
+        Returns Z (n, n_features) as float32, with NaN for features without a model
+        and for subjects without a valid age, the convergence of the fit per feature
+        (1, 0 or NaN without a model) and, with parcellation, the lobe-wise mean z
+        (n, n_regions), the region labels and their names; with nuisance also the
         median share of the variance of the controls' z-scores removed (with several
         sites: of their variance within the sites, as in remove_nuisance) and the
-        effective df of the nuisance terms.  With several
-        sites also the 1-based site of every subject, the site names, their numbers of
-        controls, the median over features of the shrinkage factor of their offsets
-        and the RMS over features of their offsets from the mean of all controls.
+        effective df of the nuisance terms.  With several sites also the 1-based site
+        of every subject and the site names and, if adapted with controls, the numbers
+        of controls of the sites, the median over features of the shrinkage factor of
+        their offsets and the RMS over features of their offsets from the mean of all
+        controls.
         mask_nonconverged sets the z-scores of features whose fit did not converge
         to NaN, so that they also drop out of the lobe-wise means.  Off by default:
         non-convergence mostly marks heavy-tailed, strongly skewed features on the
@@ -3217,22 +3223,23 @@ class VoxelModel:
         if ctrl is not None and loo_controls:
             self._loo_controls(Z, model, Y, d, np.asarray(ctrl), ctrl_age, Cs, N, G, sites)
         if mask_nonconverged:
-            nc = model.valid[~np.asarray(model.converged, dtype=bool)]
-            Z[:, nc] = np.nan
-            if nc.size:
-                _note(f"{nc.size} feature(s) whose fit did not converge are set to NaN "
+            failed = model.valid[~np.asarray(model.converged, dtype=bool)]
+            Z[:, failed] = np.nan
+            if failed.size:
+                _note(f"{failed.size} feature(s) whose fit did not converge are set to NaN "
                       "(--mask-nonconverged).")
         out = dict(Z=Z, converged=_full_map(model.converged[None].astype(float), model)[0])
         if G is not None:
             out['nuisance_explained'] = explained
             out['nuisance_explained_crossfit'] = explained_cv
             out['nuisance_edf'] = edf
+        if sites is not None:
+            out.update(site=code + 1, site_names=np.array(site_names, dtype=object))
         if O is not None:
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore', RuntimeWarning)
                 dev = O - np.nanmean(W, axis=0)
-                out.update(site=code + 1, site_names=np.array(site_names, dtype=object),
-                           site_controls=np.bincount(code[ctrl], minlength=len(site_names)),
+                out.update(site_controls=np.bincount(code[ctrl], minlength=len(site_names)),
                            site_shrinkage=np.median(lam, axis=1),
                            site_offset_rms=np.sqrt(np.nanmean(dev ** 2, axis=1)))
         if parcellation:
@@ -3244,7 +3251,6 @@ class VoxelModel:
             out['regions'] = np.array(regions)
             out['region_names'] = np.array(names, dtype=object)
         return out
-
 
     def _loo_controls(self, Z, model, Y, d, ctrl, ctrl_age, Cs, N, G, sites=None):
         """Replace the z-scores of the controls ctrl in Z by leave-one-out adapted ones:
@@ -3609,12 +3615,27 @@ def worm_plot(Z, age, path, n_groups=6, title=''):
     plt.close(fig)
 
 
+def _age_coefficients(m):
+    """Numbers of coefficients of the age curves of mu and sigma of the model m, with
+    their intercepts, for the df of the Q statistics: numbers, or for penalized splines
+    the effective df of every feature (p_valid,) instead of the basis size."""
+    out = []
+    for part, basis in (('mu', m.basis_mu), ('sigma', m.basis_sigma)):
+        df = basis.df
+        if f'{part} age' in m.sp_names:
+            edf = np.asarray(m.edf)[m.sp_names.index(f'{part} age')]
+            df = np.where(np.isfinite(edf), edf, df)
+        out.append(1 + df)
+    return out
+
+
 def run_diagnostics(sets, train, prefix, n_groups=10):
     """Q statistics and worm plots of the voxel/vertex-wise models on their training
     data (z-scores at the subjects' own sites): <prefix>_diagnostics.csv (summary),
     <prefix>_diagnostics_<model>.mat (Q statistics, p-values, degrees of freedom and
     convergence per feature, with ind and dim of the input for mat2image.py) and
-    <prefix>_wormplot_<model>.png."""
+    <prefix>_wormplot_<model>.png.  The df of the Q statistics count the coefficients of
+    the age curves, with penalized splines their effective df (_age_coefficients)."""
     from scipy.io import savemat
     rows = []
     for s, d in zip(sets, train):
@@ -3625,7 +3646,7 @@ def run_diagnostics(sets, train, prefix, n_groups=10):
         Z = m.copy()
         Z.offset[:], Z.scale[:] = 0, 1
         Z = Z.zscores(Y, d.age, d.male, d.site, C=d.C)       # at the subjects' own sites
-        n_coef = [1 + m.basis_mu.df, 1 + m.basis_sigma.df, 0, 0]   # age curves with intercept
+        n_coef = _age_coefficients(m) + [0, 0]                   # age curves with intercept
         if m.family != 'normal':
             shape = 1 + (0 if m.basis_shape is None else m.basis_shape.df * m.shape_age)
             n_coef[2] = shape                                     # nu
@@ -4239,8 +4260,9 @@ def cross_validate(datas, kfold=10, seed=0, age_range=(0, np.inf), gpr=True,
     d0 = datas[0]
     ok = _valid_train(d0, age_range)
     if np.sum(~ok):
-        print(f"{int(np.sum(~ok))} subject(s) excluded (invalid age, outside age range or missing covariates).")
-        
+        print(f"{int(np.sum(~ok))} subject(s) excluded (invalid age, outside age range or "
+              "missing covariates).")
+
     # age-stratified folds with random tie-breaking
     rng = np.random.default_rng(seed)
     idx = np.flatnonzero(ok)
@@ -4263,18 +4285,20 @@ def cross_validate(datas, kfold=10, seed=0, age_range=(0, np.inf), gpr=True,
                         deviation=np.full(n, np.nan), deviation_age=np.full(n, np.nan),
                         at_bound=np.zeros(n, bool), regional=None, regions=[],
                         region_names=[], gpr=np.full(n, np.nan), df_mu=dm, df_sigma=ds,
-                        curves=[], bias=np.full(n, np.nan), bias_age=np.full(n, np.nan)))
+                        curves=[], bias=np.full(n, np.nan), bias_age=np.full(n, np.nan),
+                        thresholds=[]))
     # ages of the bootstrap curves: the grid of a model of all subjects
     margin = kw.get('grid_margin', 5.0)
     curve_ages = np.arange(max(d0.age[ok].min() - margin, 0.0),
                            d0.age[ok].max() + margin + CURVE_STEP / 2, CURVE_STEP)
     for f in range(kfold):
-        tr, te = np.flatnonzero(fold != f) , np.flatnonzero(fold == f)
+        tr, te = np.flatnonzero(fold != f), np.flatnonzero(fold == f)
         tr = tr[ok[tr]]
         print(f"fold {f + 1}/{kfold}: {tr.size} training, {te.size} test subjects", flush=True)
         for d, r, kd in zip(datas, res, kws):
             t0 = time.time()
             est = NDMBrainAge(**kd).fit(d.subset(tr))
+            r['thresholds'].append((est.mask_info or {}).get('threshold', np.nan))
             out = est.predict(d.subset(te))
             for key in ('age', 'sd', 'at_bound', 'ci_low', 'ci_high', 'ci_open', 'ci_parts',
                         'deviation', 'deviation_age', 'brainloss', 'brainloss_age'):
@@ -4312,6 +4336,7 @@ def cross_validate(datas, kfold=10, seed=0, age_range=(0, np.inf), gpr=True,
                 r['gpr_ba'][te] = trend_correct(r['gpr'], d0.age, tr)[te]
     for r in res:
         r['curves'] = _average_curves(r['curves']) if bias_replicates else None
+        r['mask_threshold'] = float(np.median(r.pop('thresholds')))  # of the folds
     out = _summarize(datas, res, d0.age, ok, ensemble, gpr, fold=fold)
     if correction == 'bias':
         out['correction'] = correction
@@ -5263,7 +5288,8 @@ def _summarize(datas, res, age, ok, ensemble, gpr, fold=None, ctrl=None, gpr_lab
         weights=e['weights'], ensemble_method=use,
         regions=np.array(e['regions']),
         region_names=np.array([reg_names.get(r_, str(r_)) for r_ in e['regions']], dtype=object),
-        BrainAGE_regional_ensemble=e['regional'] - age[:, None] if e['regions'] else np.zeros((len(age), 0)),
+        BrainAGE_regional_ensemble=(e['regional'] - age[:, None] if e['regions']
+                                    else np.zeros((len(age), 0))),
         ind_control=ctrl + 1,
         df_mu=np.array([r.get('df_mu', np.nan) for r in res], dtype=np.float64),
         df_sigma=np.array([r.get('df_sigma', np.nan) for r in res], dtype=np.float64),
@@ -5471,7 +5497,8 @@ def _parser():
                         "the test subjects (per voxel/vertex, independent of --pca)")
     p.add_argument('--crossfit-folds', type=int, default=5,
                    help="with --adjust, folds of the cross-fitted accuracy in the controls "
-                        "(correction and ensemble weights from the other folds; 0 = off)")
+                        "(correction, nuisance correction and ensemble weights from the "
+                        "other folds; default 5, 0 = off)")
     p.add_argument('--controls-in-sample', action='store_true',
                    help="adapt the z-maps of the --adjust controls with all controls "
                         "(former behaviour) instead of leave-one-out")
@@ -5516,7 +5543,8 @@ def _parser():
                         "data.  Used for z-maps and brain age")
     p.add_argument('--diagnostics', action='store_true',
                    help="Q statistics and worm plots by age group of the voxel/vertex-wise "
-                        "models on the training data")
+                        "models on the training data (with --test or --save-model, which "
+                        "fit these models to all training subjects)")
     p.add_argument('--train-cov', help="covariate table of the training subjects (e.g. IQMs): "
                                        "one row per subject in the order of the mat-files, "
                                        "used for all models; header with column names "
@@ -5546,7 +5574,8 @@ def _parser():
                    help="table of nuisance variables of the test subjects, e.g. image "
                         "quality measures, one row per subject (as --test-cov); their "
                         "effects are estimated in the --adjust controls and removed from "
-                        "all test data before the models are applied")
+                        "the test data before the brain age models are applied, and from "
+                        "the z-scores of the z-maps")
     p.add_argument('--nuisance-cols',
                    help="columns of --test-nuisance: comma-separated names or 1-based "
                         "numbers (default: all numeric columns)")
@@ -5570,7 +5599,8 @@ def _parser():
                    help="NDM brain age with --pca 0: rank of the residual correlation "
                         "(default 20)")
     p.add_argument('--psi-min', type=float, default=0.01,
-                   help="NDM brain age: floor of the unique variance of the residual correlation")
+                   help="NDM brain age: floor of the unique variance of the residual "
+                        "correlation (default 0.01)")
     p.add_argument('--df-mu', type=_df_arg, default=DF_AUTO,
                    help="spline df of age for mu: auto (default) chooses one value per "
                         "training sample and model by cross-validation (brain age: error "
@@ -5580,24 +5610,31 @@ def _parser():
                    help="spline df of age for sigma: auto (default) or a number, as --df-mu")
     p.add_argument('--bias-replicates', type=int, default=0,
                    help="NDM brain age: replicates of a parametric bootstrap of the brain age "
-                        "along age (data drawn from the fitted models at every age and "
-                        "estimated again), which gives the bias of the estimate, its actual "
+                        f"along age (data drawn from the fitted models every {CURVE_STEP:g} "
+                        "years of age and estimated again), which gives the bias of the "
+                        "estimate, its actual "
                         "standard error, the coverage of the likelihood-ratio intervals and, "
                         "for every subject, the bias at its chronological age "
                         "(BrainAGE_bias) and at its brain age (PredictedAge_bias); only "
                         "--correction bias subtracts the first.  E.g. 200, for publication "
                         f"1000 (default 0 = off; {BIAS_REPLICATES} with --correction bias)")
     p.add_argument('--grid-step', type=float, default=0.25,
-                   help="NDM brain age: age grid step [years]")
+                   help="NDM brain age: step of the age grid on which the likelihood is "
+                        "evaluated [years] (default 0.25)")
     p.add_argument('--grid-margin', type=float, default=5.0,
-                   help="NDM brain age: extend age grid beyond training range [years]")
-    p.add_argument('--age-range', nargs=2, type=float, default=[0, np.inf])
+                   help="NDM brain age: the age grid extends this far beyond the ages "
+                        "of the training subjects [years], but not below 0 (default 5); "
+                        "brain ages lie within the grid")
+    p.add_argument('--age-range', nargs=2, type=float, default=[0, np.inf],
+                   metavar=('MIN', 'MAX'),
+                   help="use only training subjects of these ages [years] (default: all)")
     p.add_argument('--ensemble', choices=['gls', 'mae', 'mean'], default='gls',
                    help="weights of the brain age ensemble, estimated in the --adjust controls "
-                        "(in cross-validation in all subjects); without --adjust, test data "
-                        "use equal weights")
+                        "(in cross-validation for every fold in the other folds); without "
+                        "--adjust, test data use equal weights (default gls)")
     p.add_argument('--no-gpr', action='store_true', help="skip the GPR baseline")
-    p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--seed', type=int, default=0,
+                   help="seed of the folds of the cross-validation (--kfold; default 0)")
     p.add_argument('--jobs', type=int, default=None,
                    help="threads for fitting the voxel/vertex-wise models (default: half "
                         f"the CPU count, here {_jobs()}); the results do not depend on it")
@@ -5655,6 +5692,9 @@ def _check_args(p, a):
     if a.diagnostics and not (a.train and voxel):
         p.error("--diagnostics needs --train and voxel/vertex-wise models "
                 "(--normative-only or --zmaps).")
+    if a.diagnostics and not (a.test or a.save_model):
+        p.error("--diagnostics needs --test or --save-model: only then the voxel/vertex-"
+                "wise models are fitted to all training subjects.")
     return kfold, brainage, voxel
 
 
