@@ -216,6 +216,29 @@ def test_diagnostics_shash_versus_normal(tmp_path):
     assert rates['normal'][2] > 50                     # skewness misfit of the normal model
 
 
+def test_diagnostics_of_penalized_splines_use_the_effective_df(tmp_path):
+    """The df of the Q statistics count the effective df of penalized age curves.  The
+    basis size (10 for mu) would leave 1 df for the 10 age groups and reject most
+    features of a model that fits."""
+    from scipy.io import loadmat
+    rng = np.random.default_rng(8)
+    n, p = 2000, 200
+    age, male = rng.uniform(20, 80, n), rng.integers(0, 2, n).astype(float)
+    Y = 1 - 0.004 * age[:, None] + 0.1 * rng.standard_normal((n, p))
+    d = NG.Data(Y.astype(np.float32), age, male, np.zeros(n, int), 'sim_8mm_X.mat', res='8')
+    vm = NG.VoxelModel(NG.DF_PENALIZED['mu'], NG.DF_PENALIZED['sigma'], family='normal',
+                       penalized=True).fit(d)
+    prefix = str(tmp_path / 'pen')
+    NG.run_diagnostics([NG.ModelSet(NG.data_info(d), None, vm)], [d], prefix)
+    diag = loadmat(prefix + '_diagnostics_sim_8mm_X.mat', squeeze_me=True,
+                   struct_as_record=False)['NDMdiag']
+    edf = vm.model.edf                                 # of the age curves of mu and sigma
+    assert np.allclose(diag.df_Q[:2], 10 - (1 + edf)) and np.all(diag.df_Q[:2] > 4)
+    with open(prefix + '_diagnostics.csv') as f:
+        rates = [float(v) for v in f.read().splitlines()[1].split(',')[2:4]]
+    assert max(rates) < 12                             # Q1 and Q2, nominal 5%
+
+
 @pytest.mark.parametrize("family", ['shash', 'gg', 'normal'])
 @pytest.mark.parametrize("ext", ['.npz', '.mat'])
 def test_save_load_roundtrip(tmp_path, family, ext):
@@ -248,6 +271,8 @@ def test_command_line(tmp_path):
     NG.main(['--normative-only', '--model', model, '--test', files['TE'], '--adjust', '1:100',
              '--out', out])
     assert os.path.isfile(out + '_zmaps_s4rp1_8mm_TE_CAT12.9.mat')
+    with pytest.raises(SystemExit):          # a cross-validation alone fits no z-map models
+        NG.main(['--train', files['TR'], '--zmaps', '--diagnostics', '--out', out])
 
 
 def test_readme_options_exist():
@@ -497,6 +522,7 @@ def test_command_line_intervals_and_bootstrap(tmp_path):
     common = ['--pca', '10', '--mask-threshold', '0', '--no-gpr', '--out', out]
     NG.main(['--train', files['TR'], '--kfold', '3', '--bias-replicates', '20'] + common)
     r = loadmat(out + '.mat', squeeze_me=True, struct_as_record=False)['NDM']
+    assert r.mask_threshold == 0 and r.df_mu >= 1         # of the models of the folds
     assert np.all(r.PredictedAge_lower <= r.PredictedAge) and np.all(r.PredictedAge <= r.PredictedAge_upper)
     assert r.ci_level == NG.CI_LEVEL and r.ci_open.shape == r.ci_parts.shape == (300,)
     boot = r.bootstrap
@@ -650,6 +676,20 @@ def test_feature_mask_rules():
     for bad in ('-1', 'x', '5 %%'):
         with pytest.raises(ValueError):
             NG.parse_mask_threshold(bad)
+
+
+def test_constant_features_are_not_modelled():
+    """A constant feature is left out whatever its value.  The SD of a float32 column of
+    0.3 is its rounding error, not 0 as that of the 0.5 of masked_data."""
+    d = masked_data()
+    d.Y[:, 5] = 0.3
+    keep, rec = NG.feature_mask(d)
+    assert not keep[5] and rec['n_without_variance'] == 2 and rec['n_used'] == 33
+    m = NG.NormativeModel(2, 1).fit(np.delete(d.Y, 6, axis=1), d.age, d.male)
+    assert 5 not in m.valid and m.valid.size == 38
+    est = NG.NDMBrainAge(2, 1, pca=5)
+    part = est._fit_pca_part(d, 'global', np.r_[5, 7:40])
+    assert 5 not in part.cols and part.cols.size == 33
 
 
 @pytest.mark.parametrize("ext", ['.npz', '.mat'])
@@ -1439,6 +1479,9 @@ def test_zmaps_of_several_test_sites():
     out = vm.zmaps(te, ctrl[site[ctrl] < 2])                  # site C without controls
     assert out['site_controls'][2] == 0
     assert np.isfinite(out['Z'][np.ix_(site == 2, vm.model.valid)]).all()
+    out = vm.zmaps(te)                                        # no controls: the sites only
+    assert list(out['site_names']) == ['A', 'B', 'C'] and np.all(out['site'] == site + 1)
+    assert 'site_controls' not in out and 'site_shrinkage' not in out
 
 
 def test_nuisance_within_sites():
