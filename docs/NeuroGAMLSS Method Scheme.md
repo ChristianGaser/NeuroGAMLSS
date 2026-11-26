@@ -62,7 +62,7 @@ The z-maps answer the classical question of normative modeling. Every voxel or v
 ### Test subject
 
 4. Compute the normal score of every voxel at the chronological age, under the model of the subject's sex and covariates at the reference site, the size-weighted mean of the training sites.
-5. With controls of the test site (`--adjust`), the controls' z-scores of every voxel are shifted and scaled to mean 0 and SD 1, and all test subjects get the same shift and scale. With several test sites, every site gets its own shift, the mean of its controls shrunk toward that of all controls, and all sites share one scale.
+5. With controls of the test site (`--adjust`), the controls' z-scores of every voxel are shifted and scaled to mean 0 and SD 1, and all test subjects get the same shift and scale; the controls' own z-maps use the shift and scale of the other controls (leave-one-out). With several test sites, every site gets its own shift, the mean of its controls shrunk toward that of all controls, and all sites share one scale.
 6. With `--parcellation`, the z-map is also averaged within each lobe.
 
 In the code: `VoxelModel.fit`, `NormativeModel` with `family='shash'`, `VoxelModel.zmaps`.
@@ -131,7 +131,7 @@ With `--parcellation`, every lobe of the atlas becomes a part of its own, next t
 \mathrm{BrainLOSS}^{\mathrm{age}}_p = -\frac{\bar y_p - \mu_p(a)}{\sigma_p(a)}
 ```
 
-5. With controls of the test site, standardize both scores of every part to mean 0 and SD 1 in the controls. With several test sites, every site gets its own shift as in the z-maps.
+5. With controls of the test site, standardize both scores of every part to mean 0 and SD 1 in the controls (not with `--correction none`). With several test sites, every site gets its own shift as in the z-maps.
 6. Positive values mean less tissue than expected for the brain age (BrainLOSS) or for the chronological age (BrainLOSS_age).
 
 Step 3 uses the brain age as estimated, before the site correction of BrainAGE. The standardization with the controls in step 5 then removes a shift that is common to the test site.
@@ -169,7 +169,7 @@ The GLS weights minimize the mean squared error of the combined brain age, under
 \mathbf{w} = \frac{\mathbf{C}^{-1} \mathbf{1}}{\mathbf{1}^\top \mathbf{C}^{-1} \mathbf{1}}, \qquad C_{mm'} = \frac{1}{n_c} \sum_i e_{im}\, e_{im'}
 ```
 
-Here $`e_{im}`$ is the BrainAGE of control $`i`$ in model $`m`$. The weights account for the correlation of the errors between models and can be negative. They come from the controls given with `--adjust`. Without controls, all test subjects with a known age are used, and with `--kfold` all subjects.
+Here $`e_{im}`$ is the BrainAGE of control $`i`$ in model $`m`$. The weights account for the correlation of the errors between models and can be negative. They come from the controls given with `--adjust`. Without controls, the models get equal weights, because the test subjects are not known to be healthy, and with `--kfold` the weights of every fold come from the subjects of the other folds.
 
 In the code: `correct_age`, `ensemble_weights`, `_combine`, `_summarize`.
 
@@ -184,4 +184,4 @@ In the code: `correct_age`, `ensemble_weights`, `_combine`, `_summarize`.
 - `--test-site`: the sites of a test sample from several scanners, as `+`-joined test files are. Every site is adapted with its own controls: shrunk shifts for the z-maps, the component scores (`adapt`, `agefree`) and BrainLOSS, and the median BrainAGE of its controls.
 - `--correction`: `adapt` rescales the normative models of the scores with the controls instead of subtracting an offset, `agefree` does so at the controls' estimated brain ages and then subtracts their median BrainAGE, `trend` removes a linear trend of BrainAGE on age, `bias` subtracts the bias of the estimate at the chronological age, by parametric bootstrap from the models, before the offset, and `none` only estimates the ensemble weights.
 
-Built from `neurogamlss.py`, `NDM_methods.md` and `docs/models.md` as of 16 October 2026. Defaults shown: `--pca 100`, `--psi-min 0.01`, `--grid-step 0.25`, `--grid-margin 5`, `--df-mu auto`, `--df-sigma auto`, `--correction offset`, `--ensemble gls`, and `--family shash` for the z-maps. Figure 2 uses simulated values.
+Built from `neurogamlss.py`, `NDM_methods.md` and `docs/models.md` as of 26 November 2026. Defaults shown: `--pca 100`, `--psi-min 0.01`, `--grid-step 0.25`, `--grid-margin 5`, `--df-mu auto`, `--df-sigma auto`, `--correction offset`, `--ensemble gls`, and `--family shash` for the z-maps. Figure 2 uses simulated values.

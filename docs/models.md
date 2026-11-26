@@ -34,11 +34,11 @@ A voxel or vertex $`j`$ is modelled if its training values are finite and not co
 \bar y_j = \frac{1}{n} \sum_i y_{ij} \ge t .
 ```
 
-`--mask-threshold` gives $`t`$ as a number, an absolute value, or as a percentage of the median of $`\bar y_j`$ over all voxels or vertices. The defaults are $`t = 0.05`$ for volume data, a tissue density, and 5% of the median for surface data, whose measures have different units. A threshold of 0 keeps all voxels and vertices with finite, varying values. If the median is not positive, as for signed measures, a percentage is not used.
+`--mask-threshold` gives $`t`$ as a number, an absolute value, or as a percentage of the median of $`\bar y_j`$ over all voxels or vertices with finite, varying values. The defaults are $`t = 0.05`$ for volume data, a tissue density, and 5% of the median for surface data, whose measures have different units. A threshold of 0 keeps all voxels and vertices with finite, varying values. If the median is not positive, as for signed measures, a percentage is not used.
 
 - **Why.** In near-empty voxels most subjects have values close to zero, a point mass that no continuous distribution describes. Their z-scores mean little, because a tiny absolute difference becomes a large z, and flexible curves fail there out of sample.
 - **Why the mean.** A rule on the minimum, like the absolute threshold masking of SPM, would drop border voxels in which older subjects lose tissue, which is the effect of interest. On surfaces, it would also drop half of the sulc vertices, which are zero or negative on gyral crowns.
-- **Use.** The mask is computed from the training data when the models are fitted, also within the folds of cross-validation and of the choice of the df. It is stored with the models, and the JSON description records the threshold and the number of voxels or vertices used. Z-maps and brain age use the same mask. Masked features are NaN in the z-maps and left out of the principal component analysis. Test subjects are not masked individually, because their low values are data.
+- **Use.** The mask is computed from the training data when the models are fitted, also within the folds of cross-validation and of the choice of the df of the brain age models; the choice of the df of the z-map models draws its voxels from the mask of all training subjects. It is stored with the models, and the JSON description records the threshold and the number of voxels or vertices used. Z-maps and brain age use the same mask. Masked features are NaN in the z-maps and left out of the principal component analysis. Test subjects are not masked individually, because their low values are data.
 
 In 8 mm data of the 2,241 lifespan subjects, the voxels below 0.05 contained nearly all voxels with problems, although they are few:
 
@@ -168,7 +168,7 @@ Below 8 site columns the matrices are small, and the dense layout is kept.
 With `--shape-df k`, every voxel is first fitted with constant shape and then with $`\nu`$ and $`\log\, \tau`$ as natural splines of age with $`k`$ degrees of freedom, starting from the constant fit. A voxel keeps the age-dependent shape if the Bayesian information criterion prefers it,
 
 ```math
-2(\ell_2 - \ell_1) > m k \log\, n,
+2(\ell_2 - \ell_1) \gt m k \log\, n,
 ```
 
 where $`\ell_1`$ and $`\ell_2`$ are the unpenalized log-likelihoods of the two fits, $`m`$ is the number of shape parameters (2 for SHASH, 1 for GG) and $`n`$ is the number of subjects. In gray and white matter at 8 mm with $`k = 3`$, BIC chose age-dependent shape for 8% of the voxels.
@@ -248,7 +248,7 @@ The comparison used 5-fold cross-validation of 1,000 random voxels or vertices, 
 - **Fit.** The differences are small. About half of the voxels gained, and the median over voxels was near 0. The penalized curves were better at the ends of the age range of white matter (+3.8 and +6.6 for the youngest and oldest 5% with SHASH) and in the children of NKI-Rockland (+1.3 to +1.9), and worse for the oldest 5% of the thickness data (−5.4).
 - **Time.** Over the five folds, the penalized fits took 6 to 22 s, the choice of the df and the fits 23 to 54 s.
 - **Brain age.** In 10-fold cross-validation of NormBrainAGE, penalized splines were less accurate than the df chosen for the error of the brain age, by 0.07 to 0.17 years: a mean absolute error of 5.17 instead of 5.09 years in gray matter and 5.91 instead of 5.74 in white matter of the lifespan sample, and 4.03 instead of 3.96 in gray matter of NKI-Rockland. REML fits every component score as well as possible, while the choice of the df optimizes the brain age itself.
-- **Default.** It stays the choice of one df per sample, which was as good for the z-maps on average, better for brain age and simpler to report. `--penalized` is an option for z-maps of samples whose voxels need different flexibility.
+- **Default.** It stays the choice of one df per sample, which was as good for the z-maps in the median voxel (the mean over voxels favoured the penalized splines in seven of the eight comparisons, by up to 1.3), better for brain age and simpler to report. `--penalized` is an option for z-maps of samples whose voxels need different flexibility.
 
 ### Boundary knots
 
@@ -405,7 +405,7 @@ z-maps, with the share of $`|z| \gt 2.58`$ in the MR-ART scans without motion, w
 | ComCat with `residual_delta`, in-sample | 0.195 | 0.208 | 0.455 | 0.478 | 0.105 | 1.31% |
 | ComCat, held-out half | 0.253 | 0.539 | 6.27 | 0.769 | 0.427 | 2.25% |
 
-- **IQMs in the normative models.** They improved brain age in three of the four samples and halved the motion effect. They made the z-maps of ON-Harmony, Tohoku and Buchert less reproducible, with more extreme z, and did not improve those of MR-ART. With all seven IQMs in the mean and log scale, the z-scores of the strong-motion scans of MR-ART, whose IQMs lie beyond the training range, were on average 9 lower than without motion.
+- **IQMs in the normative models.** They improved brain age in three of the four samples and reduced the motion effect by a third, and by half with `--site-sd`. They made the z-maps of ON-Harmony, Tohoku and Buchert less reproducible, with more extreme z, and did not improve those of MR-ART. With all seven IQMs in the mean and log scale, the z-scores of the strong-motion scans of MR-ART, whose IQMs lie beyond the training range, were on average 9 lower than without motion.
 - **Why.** Image quality in the training sample varies mainly between subjects and scanners. In MR-ART, the IQM effects on the mean learned in the training sample predicted the spatial pattern of the motion effect on z only partly, with a correlation of 0.38 over voxels, and not its mean, +0.01 instead of −0.17.
 - **`--test-nuisance`.** It removed most of the motion effect from brain age and z-maps, also for held-out subjects, and made both more reproducible in Tohoku and Buchert. In ON-Harmony, five subjects per half confounded anatomy with quality, and the correction made both worse. The in-sample results were only a little better than the held-out ones.
 - **z scale.** Removing the IQM effects from the voxel values instead of the normal scores left more of the motion effect in the SHASH z-maps: 0.115 instead of 0.069 for held-out subjects.
@@ -495,7 +495,7 @@ $`Q_k = \sum_g Z_{kg}^2`$ is compared with a $`\chi^2`$ distribution with $`G - 
 | skewness | $`\nu`$ | 1 for constant shape, 1 + `--shape-df` where the shape depends on age, 0 for the normal family |
 | kurtosis | $`\tau`$ | as for $`\nu`$ for SHASH, 0 for the normal family and GG |
 
-The degrees of freedom are set for every voxel, because BIC chooses age-dependent shape voxel by voxel.
+The degrees of freedom are set for every voxel, because BIC chooses age-dependent shape voxel by voxel. With `--penalized`, the df of $`\mu`$ and $`\sigma`$ are the effective df of the age curves of the voxel, not the basis sizes. $`G - c_k`$ is at least 1, which applies to unpenalized curves of $`\mu`$ with 9 or more df in the ten age groups; the test is then conservative.
 
 Worm plots (van Buuren and Fredriks, 2001) show, for six age groups, the difference between the sorted normal scores and the expected normal quantiles. The line is the median over voxels and the band covers 5% to 95% of the voxels. The dashed lines are the pointwise 95% band of a single well-calibrated voxel. The shape of a worm points to the kind of misfit:
 
@@ -545,7 +545,7 @@ NormBrainAGE models the scores of the leading principal components of every mode
 - **Scale.** With standardization, brain age does not depend on the scale of single voxels or vertices.
 - **Mask.** Standardization gives near-empty voxels the same weight as all others, so it relies on the [mask](#voxels-and-vertices-that-are-modelled).
 
-Brain age was compared with 10-fold cross-validation, with folds stratified by site and age, and on an independent sample: models trained on the lifespan sample were tested on 258 adults of NKI-Rockland, with 258 other adults as controls for the offset. The df were chosen for every setting by cross-validation. Mean absolute errors in years:
+Brain age was compared with 10-fold cross-validation, with folds stratified by age, and on an independent sample: models trained on the lifespan sample were tested on 258 adults of NKI-Rockland, with 258 other adults as controls for the offset. The df were chosen for every setting by cross-validation. Mean absolute errors in years:
 
 | Data | Test | Raw values | Standardized |
 |---|---|---|---|
@@ -711,7 +711,7 @@ After the correction, the remaining age bias of NormBrainAGE was smaller than th
 
 Where the trajectories are flat, the estimate itself is biased, and the bootstrap shows it: in WM it gives more than half of the bias around the maximum of the trajectory, and it follows its shape. In GM, where every age is informative, it gives only a small part of the observed bias with 1,000 training subjects.
 
-**Corrections without controls.** A trend correction needs healthy controls of the test sample. Two functions of the chronological age $`a_c`$ are available without them, and both leave the error of the single estimate unchanged, because they add no noise:
+**Corrections without controls.** A trend correction needs healthy controls of the test sample. Two functions of the chronological age $`a_c`$ are available without them, and neither adds noise to the single estimate, so they change its error only through the bias that they remove or add:
 
 - **Bootstrap bias, $`b(a_c)`$.** The BrainAGE that the fitted models let expect for a subject typical of its age (see above). It holds only what the fitted model implies: the bias of the estimate itself.
 - **Trend of the training sample.** The regression of the out-of-fold BrainAGE of the training subjects on age. It holds all sources of the bias, but only its linear part and only for the ages of the training sample.
@@ -812,7 +812,7 @@ Its df are chosen by cross-validation of the held-out likelihood, as for the z-m
 \mathrm{BrainLOSS}^{\mathrm{age}}_p = -\frac{\bar y_p - \mu_p(a)}{\sigma_p(a)} .
 ```
 
-With controls (`--adjust`), both are standardized to mean 0 and standard deviation 1 in the controls. Positive values mean less tissue than expected at the brain age or at the chronological age.
+With controls (`--adjust`), both are standardized to mean 0 and standard deviation 1 in the controls, unless `--correction none`. Positive values mean less tissue than expected at the brain age or at the chronological age.
 
 - **Why at the brain age.** The two scores differ by the part of the deficit that the brain age explains. Before the standardization, and exactly for a linear $`\mu_p`$ with constant $`\sigma_p`$,
 
